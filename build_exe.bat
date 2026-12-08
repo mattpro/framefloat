@@ -7,6 +7,6 @@ if not exist ".venv\Scripts\python.exe" (
 )
 ".venv\Scripts\python.exe" -m pip install -r requirements-build.txt
 if errorlevel 1 exit /b 1
-".venv\Scripts\python.exe" -m PyInstaller --noconfirm --clean --windowed --onefile --name FrameFloat camera_overlay.py
+".venv\Scripts\python.exe" -m PyInstaller --noconfirm --clean --windowed --onefile --name FrameFloat --version-file windows_version.txt camera_overlay.py
 if errorlevel 1 exit /b 1
 echo Built: dist\FrameFloat.exe
