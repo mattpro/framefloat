@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.coverage
+# PyInstaller
+build/
+dist/
+*.spec
+# Editors and Windows
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
+# Local configuration
+.env
+*.log
