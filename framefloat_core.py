@@ -80,3 +80,25 @@ def cover_source_rect(source_w, source_h, target_w, target_h):
     width = min(float(source_w), target_w / scale)
     height = min(float(source_h), target_h / scale)
     return ((source_w - width) / 2, (source_h - height) / 2, width, height)
+
+
+def oriented_size(width, height, rotation):
+    """Size in camera-local coordinates for a quarter-turn rotation."""
+    if rotation % 90:
+        raise ValueError("Rotation must be a multiple of 90 degrees")
+    return (height, width) if rotation % 180 else (width, height)
+
+
+def fit_preview_size(width, height, long_edge, max_width, max_height,
+                     min_width, min_height):
+    """Scale a viewport to the requested long edge, bounded by the screen."""
+    if min(width, height, long_edge, max_width, max_height, min_width, min_height) <= 0:
+        raise ValueError("All dimensions must be positive")
+    max_width = max(max_width, min_width)
+    max_height = max(max_height, min_height)
+    scale = long_edge / max(width, height)
+    lower = max(min_width / width, min_height / height)
+    upper = min(max_width / width, max_height / height)
+    scale = min(max(scale, lower), upper)
+    return (max(min_width, min(max_width, round(width * scale))),
+            max(min_height, min(max_height, round(height * scale))))

@@ -10,6 +10,14 @@ Open the downloaded EXE on Windows with a webcam connected. The standalone build
 
 Right-click the preview and open **Camera**. Select **Camera 0** or **Camera 1** to switch in the same window. For another device, select **Other index…**. Camera indexes start at `0`.
 
+## Resize and rotate the preview
+
+Right-click the camera image to open **Preview size**. Choose Small (320 px), Medium (480 px), Default (640 px), Large (960 px), Extra large (1280 px), or **Custom size…**. The size is the preview's longest edge in screen pixels, independent of the capture resolution. Presets preserve the current window aspect ratio and fit the available screen.
+
+Open **Rotation** to turn the preview clockwise or counterclockwise in 90° steps, or select 0°, 90°, 180°, or 270° directly. The window switches between landscape and portrait automatically. Mirroring remains horizontal in screen coordinates. Size and rotation stay unchanged when switching cameras.
+
+Rotation is applied by the painter without allocating a separate rotated camera frame.
+
 ## Controls
 
 | Input | Action |

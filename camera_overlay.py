@@ -11,7 +11,9 @@ from PySide6.QtGui import QColor, QImage, QPainter
 from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QWidget
 
 from camera_capture import CameraSettings, CaptureWorker
-from framefloat_core import LatestFrameMailbox, RateMeter, cover_source_rect
+from framefloat_core import (
+    LatestFrameMailbox, RateMeter, cover_source_rect, fit_preview_size, oriented_size,
+)
 
 
 class CaptureSignals(QObject):
@@ -42,6 +44,7 @@ class CameraOverlay(QWidget):
         self.settings = settings
         self.diagnostics = diagnostics
         self.mirror = mirror
+        self.rotation = 0
         self._packet = None  # Keeps the external QImage buffer alive.
         self._image = QImage()
         self._capture_info = None
@@ -139,15 +142,19 @@ class CameraOverlay(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
         if not self._image.isNull() and self.width() and self.height():
+            target_w, target_h = oriented_size(self.width(), self.height(), self.rotation)
             source = QRectF(*cover_source_rect(self._image.width(), self._image.height(),
-                                              self.width(), self.height()))
+                                              target_w, target_h))
             painter.save()
+            painter.translate(self.width() / 2, self.height() / 2)
+            # Mirror horizontally in screen coordinates, then rotate the camera image.
             if self.mirror:
-                painter.translate(self.width(), 0)
                 painter.scale(-1, 1)
-            # Draw directly from the source buffer into the window. No scaled()
-            # intermediate allocation and no redundant full-window black fill.
-            painter.drawImage(QRectF(self.rect()), self._image, source)
+            if self.rotation:
+                painter.rotate(self.rotation)
+            # No transformed QImage or extra frame buffer.
+            painter.drawImage(QRectF(-target_w / 2, -target_h / 2, target_w, target_h),
+                              self._image, source)
             painter.restore()
             if self._packet.sequence != self._last_painted_sequence:
                 self._last_painted_sequence = self._packet.sequence
@@ -203,6 +210,45 @@ class CameraOverlay(QWidget):
         self.mirror = not self.mirror
         self.update()
 
+    def _resize_preview(self, width, height, long_edge, center):
+        available = self.screen().availableGeometry()
+        width, height = fit_preview_size(
+            width, height, long_edge, available.width(), available.height(),
+            self.minimumWidth(), self.minimumHeight(),
+        )
+        x = max(available.left(), min(center.x() - width // 2, available.right() - width + 1))
+        y = max(available.top(), min(center.y() - height // 2, available.bottom() - height + 1))
+        self.setGeometry(x, y, width, height)
+
+    def _set_preview_size(self, long_edge):
+        geometry = self.geometry()
+        self._resize_preview(geometry.width(), geometry.height(), long_edge, geometry.center())
+
+    def _choose_preview_size(self):
+        available = self.screen().availableGeometry()
+        maximum = max(160, available.width(), available.height())
+        value, accepted = QInputDialog.getInt(
+            self, "Preview size", "Long edge (screen pixels):",
+            min(max(self.width(), self.height()), maximum), 160, maximum,
+        )
+        if accepted:
+            self._set_preview_size(value)
+
+    def _set_rotation(self, degrees):
+        if degrees % 90:
+            raise ValueError("Rotation must be a multiple of 90 degrees")
+        rotation = degrees % 360
+        if rotation == self.rotation:
+            return
+        geometry = self.geometry()
+        swap = (rotation - self.rotation) % 180 != 0
+        self.rotation = rotation
+        self.setMinimumSize(*oriented_size(self.MIN_W, self.MIN_H, rotation))
+        if swap:
+            self._resize_preview(geometry.height(), geometry.width(),
+                                 max(geometry.width(), geometry.height()), geometry.center())
+        self.update()
+
     def _edges_at(self, pos):
         edges = set()
         if pos.x() < self.EDGE:
@@ -248,13 +294,13 @@ class CameraOverlay(QWidget):
             return
         geometry = QRect(self._start_geometry)
         if "left" in self._edges:
-            geometry.setLeft(min(geometry.right() - self.MIN_W + 1, geometry.left() + delta.x()))
+            geometry.setLeft(min(geometry.right() - self.minimumWidth() + 1, geometry.left() + delta.x()))
         if "right" in self._edges:
-            geometry.setRight(max(geometry.left() + self.MIN_W - 1, geometry.right() + delta.x()))
+            geometry.setRight(max(geometry.left() + self.minimumWidth() - 1, geometry.right() + delta.x()))
         if "top" in self._edges:
-            geometry.setTop(min(geometry.bottom() - self.MIN_H + 1, geometry.top() + delta.y()))
+            geometry.setTop(min(geometry.bottom() - self.minimumHeight() + 1, geometry.top() + delta.y()))
         if "bottom" in self._edges:
-            geometry.setBottom(max(geometry.top() + self.MIN_H - 1, geometry.bottom() + delta.y()))
+            geometry.setBottom(max(geometry.top() + self.minimumHeight() - 1, geometry.bottom() + delta.y()))
         self.setGeometry(geometry)
 
     def mouseReleaseEvent(self, event):
@@ -282,6 +328,31 @@ class CameraOverlay(QWidget):
             camera.triggered.connect(lambda checked=False, selected=index: self._switch_camera(selected))
         cameras.addSeparator()
         cameras.addAction("Other index…", self._choose_camera_index)
+        menu.addSeparator()
+
+        sizes = menu.addMenu("Preview size")
+        for label, long_edge in (("Small", 320), ("Medium", 480), ("Default", 640),
+                                 ("Large", 960), ("Extra large", 1280)):
+            action = sizes.addAction(f"{label} ({long_edge} px)")
+            action.setCheckable(True)
+            action.setChecked(max(self.width(), self.height()) == long_edge)
+            action.triggered.connect(
+                lambda checked=False, selected=long_edge: self._set_preview_size(selected)
+            )
+        sizes.addSeparator()
+        sizes.addAction("Custom size…", self._choose_preview_size)
+
+        rotations = menu.addMenu("Rotation")
+        rotations.addAction("Rotate 90° clockwise", lambda: self._set_rotation(self.rotation + 90))
+        rotations.addAction("Rotate 90° counterclockwise", lambda: self._set_rotation(self.rotation - 90))
+        rotations.addSeparator()
+        for label, degrees in (("0° (Normal)", 0), ("90°", 90), ("180°", 180), ("270°", 270)):
+            action = rotations.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(self.rotation == degrees)
+            action.triggered.connect(
+                lambda checked=False, selected=degrees: self._set_rotation(selected)
+            )
         menu.addSeparator()
         diagnostics = menu.addAction("Show FPS diagnostics (F)")
         diagnostics.setCheckable(True)

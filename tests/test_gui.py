@@ -52,6 +52,55 @@ class GuiSmokeTests(unittest.TestCase):
                 widget.close()
                 app.processEvents()
 
+    def test_preview_size_and_rotation_menu_rendering(self):
+        from PySide6.QtWidgets import QApplication
+        from camera_capture import CameraSettings
+        from camera_overlay import CameraOverlay
+        from framefloat_core import FramePacket
+
+        app = QApplication.instance() or QApplication([])
+        with patch('camera_overlay.CaptureWorker') as capture_worker:
+            widget = CameraOverlay(CameraSettings())
+            try:
+                _, mailbox, notify, status, _ = capture_worker.call_args.args
+                status('')
+                widget.show()
+                pixels = np.zeros((48, 64, 3), dtype=np.uint8)
+                pixels[:, :32, 2] = 255
+                pixels[:, 32:, 0] = 255
+                mailbox.publish(FramePacket(1, time.monotonic(), pixels, 30))
+                notify()
+                app.processEvents()
+                menu = widget._make_menu()
+                sizes = next(a.menu() for a in menu.actions() if a.text() == 'Preview size')
+                rotations = next(a.menu() for a in menu.actions() if a.text() == 'Rotation')
+                next(a for a in sizes.actions() if a.text() == 'Small (320 px)').trigger()
+                self.assertEqual((widget.width(), widget.height()), (320, 180))
+                next(a for a in rotations.actions() if a.text() == 'Rotate 90° clockwise').trigger()
+                self.assertEqual(widget.rotation, 90)
+                self.assertEqual((widget.width(), widget.height()), (180, 320))
+                app.processEvents()
+                image = widget.grab().toImage()
+                self.assertGreater(image.pixelColor(image.width() // 2, image.height() // 4).red(), 240)
+                self.assertGreater(image.pixelColor(image.width() // 2, image.height() * 3 // 4).blue(), 240)
+                next(a for a in rotations.actions() if a.text() == '180°').trigger()
+                self.assertEqual((widget.width(), widget.height()), (320, 180))
+                image = widget.grab().toImage()
+                self.assertGreater(image.pixelColor(image.width() // 4, image.height() // 2).blue(), 240)
+                widget._toggle_mirror()
+                image = widget.grab().toImage()
+                self.assertGreater(image.pixelColor(image.width() // 4, image.height() // 2).red(), 240)
+                next(a for a in rotations.actions() if a.text() == '270°').trigger()
+                self.assertEqual((widget.width(), widget.height()), (180, 320))
+                next(a for a in rotations.actions() if a.text() == '0° (Normal)').trigger()
+                self.assertEqual((widget.width(), widget.height()), (320, 180))
+                with patch('camera_overlay.QInputDialog.getInt', return_value=(400, True)):
+                    next(a for a in sizes.actions() if a.text() == 'Custom size…').trigger()
+                self.assertEqual((widget.width(), widget.height()), (400, 225))
+            finally:
+                widget.close()
+                app.processEvents()
+
     def test_camera_menu_retires_old_worker_and_uses_latest_selection(self):
         from PySide6.QtTest import QSignalSpy
         from PySide6.QtWidgets import QApplication
@@ -72,6 +121,9 @@ class GuiSmokeTests(unittest.TestCase):
                 old_notify()
                 app.processEvents()
                 self.assertFalse(widget._image.isNull())
+                widget._set_rotation(90)
+                widget._set_preview_size(320)
+                preview_size = widget.size()
 
                 menu = widget._make_menu()
                 camera_menu = next(action.menu() for action in menu.actions() if action.text() == 'Camera')
@@ -95,6 +147,8 @@ class GuiSmokeTests(unittest.TestCase):
                 self.assertEqual(new_settings, CameraSettings(2, 640, 480, 60, 'dshow', 'yuy2'))
                 self.assertTrue(widget.diagnostics)
                 self.assertTrue(widget.mirror)
+                self.assertEqual(widget.rotation, 90)
+                self.assertEqual(widget.size(), preview_size)
 
                 info = CaptureInfo('new', 8, 4, 60, 'YUY2')
                 packet = FramePacket(1, time.monotonic(), np.full((4, 8, 3), 255, dtype=np.uint8), 60)

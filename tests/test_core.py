@@ -1,7 +1,9 @@
 import unittest
 from threading import Thread
 
-from framefloat_core import FramePacket, LatestFrameMailbox, RateMeter, cover_source_rect
+from framefloat_core import (
+    FramePacket, LatestFrameMailbox, RateMeter, cover_source_rect, fit_preview_size, oriented_size,
+)
 
 
 def packet(sequence):
@@ -49,6 +51,22 @@ class GeometryTests(unittest.TestCase):
     def test_invalid_dimensions(self):
         with self.assertRaises(ValueError):
             cover_source_rect(1280, 720, 0, 200)
+
+
+class PreviewSizingTests(unittest.TestCase):
+    def test_quarter_turns(self):
+        self.assertEqual(oriented_size(640, 360, 90), (360, 640))
+        self.assertEqual(oriented_size(640, 360, 180), (640, 360))
+        self.assertEqual(oriented_size(640, 360, -90), (360, 640))
+        with self.assertRaises(ValueError):
+            oriented_size(640, 360, 45)
+
+    def test_presets_and_screen_bounds(self):
+        self.assertEqual(fit_preview_size(640, 360, 320, 1920, 1080, 160, 90), (320, 180))
+        self.assertEqual(fit_preview_size(360, 640, 960, 1920, 1080, 90, 160), (540, 960))
+        self.assertEqual(fit_preview_size(640, 360, 1280, 800, 600, 160, 90), (800, 450))
+        self.assertEqual(fit_preview_size(360, 640, 1280, 800, 600, 90, 160), (338, 600))
+        self.assertEqual(fit_preview_size(640, 360, 80, 1920, 1080, 160, 90), (160, 90))
 
 
 class RateTests(unittest.TestCase):
