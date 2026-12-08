@@ -6,6 +6,10 @@ FrameFloat keeps your webcam visible in a frameless, always-on-top window on Win
 
 Open the downloaded EXE on Windows with a webcam connected. The standalone build includes its Python dependencies.
 
+## Switch cameras
+
+Right-click the preview and open **Camera**. Select **Camera 0** or **Camera 1** to switch in the same window. For another device, select **Other index…**. Camera indexes start at `0`.
+
 ## Controls
 
 | Input | Action |
@@ -19,7 +23,7 @@ Open the downloaded EXE on Windows with a webcam connected. The standalone build
 
 FrameFloat requests 1280 × 720 at 30 FPS with MJPEG. Press `F` to see the camera mode and measured frame rates. If the preview is blank, check Windows camera permissions and close other apps using the webcam.
 
-Choose another camera or capture mode from PowerShell in the folder containing the EXE.
+You can also set the starting camera and capture mode from PowerShell in the folder containing the EXE.
 
 ```powershell
 .\FrameFloat.exe --camera 1 --resolution 640x480 --fps 30 --stats

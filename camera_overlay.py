@@ -3,19 +3,21 @@
 import argparse
 import sys
 import time
+from dataclasses import replace
+from functools import partial
 
 from PySide6.QtCore import QObject, QPoint, QRect, QRectF, Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QColor, QImage, QPainter
-from PySide6.QtWidgets import QApplication, QMenu, QWidget
+from PySide6.QtWidgets import QApplication, QInputDialog, QMenu, QWidget
 
 from camera_capture import CameraSettings, CaptureWorker
 from framefloat_core import LatestFrameMailbox, RateMeter, cover_source_rect
 
 
 class CaptureSignals(QObject):
-    frame_ready = Signal()
-    status = Signal(str)
-    info = Signal(object)
+    frame_ready = Signal(int)
+    status = Signal(int, str)
+    info = Signal(int, object)
 
 
 class CameraOverlay(QWidget):
@@ -42,7 +44,6 @@ class CameraOverlay(QWidget):
         self.mirror = mirror
         self._packet = None  # Keeps the external QImage buffer alive.
         self._image = QImage()
-        self._status = "Opening camera..."
         self._capture_info = None
         self._paint_rate = RateMeter()
         self._last_painted_sequence = 0
@@ -55,20 +56,58 @@ class CameraOverlay(QWidget):
         self._signals.frame_ready.connect(self._receive_frame, Qt.ConnectionType.QueuedConnection)
         self._signals.status.connect(self._set_status, Qt.ConnectionType.QueuedConnection)
         self._signals.info.connect(self._set_info, Qt.ConnectionType.QueuedConnection)
-        self._mailbox = LatestFrameMailbox()
-        self._worker = CaptureWorker(settings, self._mailbox,
-                                     self._signals.frame_ready.emit,
-                                     self._signals.status.emit,
-                                     self._signals.info.emit)
+        self._capture_generation = 0
+        self._switch_timer = QTimer(self)
+        self._switch_timer.setSingleShot(True)
+        self._switch_timer.setInterval(50)
+        self._switch_timer.timeout.connect(self._start_pending_capture)
         self._stats_timer = QTimer(self)
         self._stats_timer.setInterval(500)
         self._stats_timer.timeout.connect(self.update)
         if diagnostics:
             self._stats_timer.start()
-        self._worker.start()
+        self._start_capture()
 
-    @Slot()
-    def _receive_frame(self):
+    def _start_capture(self):
+        self._status = f"Opening camera {self.settings.index}..."
+        self._mailbox = LatestFrameMailbox()
+        generation = self._capture_generation
+        self._worker = CaptureWorker(self.settings, self._mailbox,
+                                     partial(self._signals.frame_ready.emit, generation),
+                                     partial(self._signals.status.emit, generation),
+                                     partial(self._signals.info.emit, generation))
+        self._worker.start()
+        self.update()
+
+    def _switch_camera(self, index):
+        if index == self.settings.index and self._worker.is_running():
+            return
+        self.settings = replace(self.settings, index=index)
+        self._capture_generation += 1
+        self._image = QImage()
+        self._packet = None
+        self._capture_info = None
+        self._paint_rate = RateMeter()
+        self._last_painted_sequence = 0
+        self._painted_count = 0
+        self._status = f"Switching to camera {index}..."
+        self._worker.request_stop()
+        self._start_pending_capture()
+        self.update()
+
+    def _start_pending_capture(self):
+        # A driver may still be inside read(). Wait for the worker to release
+        # the camera while keeping the window responsive.
+        if self._worker.is_running():
+            self._switch_timer.start()
+            return
+        self._switch_timer.stop()
+        self._start_capture()
+
+    @Slot(int)
+    def _receive_frame(self, generation):
+        if generation != self._capture_generation:
+            return
         packet = self._mailbox.take()
         if packet is None:
             return
@@ -82,13 +121,17 @@ class CameraOverlay(QWidget):
             self._packet = packet
             self.update()       # Qt coalesces updates if rendering is busy.
 
-    @Slot(str)
-    def _set_status(self, status):
+    @Slot(int, str)
+    def _set_status(self, generation, status):
+        if generation != self._capture_generation:
+            return
         self._status = status
         self.update()
 
-    @Slot(object)
-    def _set_info(self, info):
+    @Slot(int, object)
+    def _set_info(self, generation, info):
+        if generation != self._capture_generation:
+            return
         self._capture_info = info
         self.update()
 
@@ -221,8 +264,25 @@ class CameraOverlay(QWidget):
             self._update_cursor(event.position().toPoint())
         super().mouseReleaseEvent(event)
 
-    def contextMenuEvent(self, event):
+    def _choose_camera_index(self):
+        index, accepted = QInputDialog.getInt(
+            self, "Choose camera", "Camera index (starts at 0)",
+            min(self.settings.index, 2_147_483_647), 0, 2_147_483_647,
+        )
+        if accepted:
+            self._switch_camera(index)
+
+    def _make_menu(self):
         menu = QMenu(self)
+        cameras = menu.addMenu("Camera")
+        for index in sorted({0, 1, self.settings.index}):
+            camera = cameras.addAction(f"Camera {index}")
+            camera.setCheckable(True)
+            camera.setChecked(index == self.settings.index)
+            camera.triggered.connect(lambda checked=False, selected=index: self._switch_camera(selected))
+        cameras.addSeparator()
+        cameras.addAction("Other index…", self._choose_camera_index)
+        menu.addSeparator()
         diagnostics = menu.addAction("Show FPS diagnostics (F)")
         diagnostics.setCheckable(True)
         diagnostics.setChecked(self.diagnostics)
@@ -233,7 +293,12 @@ class CameraOverlay(QWidget):
         mirror.triggered.connect(self._toggle_mirror)
         menu.addSeparator()
         menu.addAction("Exit (Esc)", self.close)
+        return menu
+
+    def contextMenuEvent(self, event):
+        menu = self._make_menu()
         menu.exec(event.globalPos())
+        menu.deleteLater()
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key.Key_Escape:
@@ -247,6 +312,7 @@ class CameraOverlay(QWidget):
 
     def closeEvent(self, event):
         self._stats_timer.stop()
+        self._switch_timer.stop()
         self._worker.stop()
         event.accept()
         # A Qt.Tool is not always counted as a primary application window.

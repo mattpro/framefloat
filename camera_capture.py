@@ -68,11 +68,17 @@ class CaptureWorker:
     def start(self):
         self.thread.start()
 
+    def request_stop(self):
+        self.stop_event.set()
+
+    def is_running(self):
+        return self.thread.is_alive()
+
     def stop(self):
         # Never release the capture from the GUI thread while read() is active.
         # Some Windows drivers can block in read(); the GUI must still close.
-        self.stop_event.set()
-        if self.thread.is_alive():
+        self.request_stop()
+        if self.is_running():
             self.thread.join(timeout=0.15)
 
     def _emit(self, callback, *args):
@@ -164,4 +170,5 @@ class CaptureWorker:
             finally:
                 if cap is not None:
                     cap.release()
-        self._emit(self.status, "Camera unavailable. Check permissions, index or backend. Right-click to exit.")
+        self._emit(self.status, f"Camera {self.settings.index} unavailable. Check permissions or "
+                   "right-click to choose another camera.")
